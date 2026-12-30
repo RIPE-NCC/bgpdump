@@ -637,6 +637,10 @@ int process_mrtd_table_dump_v2_ipv4_unicast(struct mstream *s, BGPDUMP_ENTRY *en
 
 	mstream_getl(s, &prefixdata->seq);
 	mstream_getc(s, &prefixdata->prefix_length);
+	if(prefixdata->prefix_length > 32){
+		err("process_mrtd_table_dump_v2_ipv4_unicast: invalid prefix_length %u", prefixdata->prefix_length);
+		return 0;
+	}
 	bzero(&prefixdata->prefix.v4_addr.s_addr, 4);
 	mstream_get(s, &prefixdata->prefix.v4_addr.s_addr, (prefixdata->prefix_length+7)/8);
 	mstream_getw(s, &prefixdata->entry_count);
@@ -686,6 +690,10 @@ int process_mrtd_table_dump_v2_ipv6_unicast(struct mstream *s, BGPDUMP_ENTRY *en
 	mstream_getl(s, &prefixdata->seq);
 
 	mstream_getc(s, &prefixdata->prefix_length);
+	if(prefixdata->prefix_length > 128){
+		err("process_mrtd_table_dump_v2_ipv6_unicast: invalid prefix_length %u", prefixdata->prefix_length);
+		return 0;
+	}
 	bzero(&prefixdata->prefix.v6_addr.s6_addr, 16);
 	mstream_get(s, &prefixdata->prefix.v6_addr.s6_addr, (prefixdata->prefix_length+7)/8);
 
@@ -953,6 +961,11 @@ int process_zebra_bgp_message(struct mstream *s,BGPDUMP_ENTRY *entry, u_int8_t a
 int process_zebra_bgp_message_notify(struct mstream *s, BGPDUMP_ENTRY *entry) {
     mstream_getc(s, &entry->body.zebra_message.error_code);
     mstream_getc(s, &entry->body.zebra_message.sub_error_code);
+    if(entry->body.zebra_message.size < 21) {
+	entry->body.zebra_message.notify_len = 0;
+	entry->body.zebra_message.notify_data = NULL;
+	return 1;
+    }
     entry->body.zebra_message.notify_len = entry->body.zebra_message.size - 21;
 
     if(entry->body.zebra_message.notify_len > 0) {
@@ -1743,8 +1756,13 @@ struct aspath *asn32_merge_paths(struct aspath *path, struct aspath *newpath) {
   int newlen;
 
   /* Keep copying segments from AS_PATH until our path is as long as AS_PATH - NEW_AS_PATH. */
+  char *path_end = path->data + path->length;
   segment = (struct assegment *) (path->data);
   while(mergedpath->count < path->count - newpath->count) {
+    if((char *)segment + sizeof(struct assegment) > path_end ||
+       (char *)segment + sizeof(struct assegment) + segment->length * ASN16_LEN > path_end) {
+      break;
+    }
     /* Make room */
     newlen = mergedpath->length + sizeof(struct assegment) + segment->length * ASN32_LEN;
     tmp = realloc(mergedpath->data, newlen);
@@ -1776,6 +1794,7 @@ struct aspath *asn32_merge_paths(struct aspath *path, struct aspath *newpath) {
 	mergedpath->length -= (mergedpath->count - (path->count - newpath->count)) * ASN32_LEN;
       }
     }
+    segment = (struct assegment *) ((char *)segment + sizeof(struct assegment) + segment->length * ASN16_LEN);
   }
 
   /* Append NEW_AS_PATH to merged path */
